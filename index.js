@@ -8,6 +8,7 @@
 
 const { spawn } = require("child_process");
 const path      = require("path");
+const http      = require("http");
 
 const MAX_RESTARTS      = 25;
 const BASE_DELAY_MS     = 3000;
@@ -20,8 +21,29 @@ let currentDelay = BASE_DELAY_MS;
 let child        = null;
 let stableTimer  = null;
 
+// Railway health check port (main process must bind to PORT)
+const HEALTH_PORT = parseInt(process.env.PORT || "5000", 10);
+// Child dashboard port (separate from health port)
+const DASHBOARD_PORT = HEALTH_PORT + 1;
+
 const ts = () => new Date().toTimeString().slice(0, 8);
 const log = (msg) => console.log(`${ts()} [WATCHDOG] ${msg}`);
+
+// ── Minimal health check server for Railway ─────────────────────────────────────
+const healthApp = http.createServer((req, res) => {
+  const url = new URL(req.url || "/", `http://localhost:${HEALTH_PORT}`);
+  if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/ping")) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, status: "running", ts: Date.now(), watchdog: true }));
+  } else {
+    res.writeHead(404);
+    res.end();
+  }
+});
+healthApp.listen(HEALTH_PORT, "0.0.0.0", () => {
+  log(`Health check server listening on 0.0.0.0:${HEALTH_PORT}`);
+});
+healthApp.on("error", err => log(`Health server error: ${err.message}`));
 
 function start() {
   if (restarts >= MAX_RESTARTS) {
@@ -39,7 +61,7 @@ function start() {
     path.join(__dirname, "David.js"),
   ], {
     stdio: "inherit",
-    env:   { ...process.env },
+    env:   { ...process.env, DASHBOARD_PORT: String(DASHBOARD_PORT) },
   });
 
   if (stableTimer) clearTimeout(stableTimer);

@@ -42,9 +42,10 @@ const ROOT         = __dirname;
 const CONFIG_PATH  = path.join(ROOT, "config.json");
 const ACCOUNT_PATH = path.join(ROOT, "account.txt");
 const CMDS_DIR     = path.join(ROOT, "src/commands");
-const PORT           = parseInt(process.env.PORT || "5000", 10);
-const DASHBOARD_PORT = parseInt(process.env.DASHBOARD_PORT || process.env.PORT || "5000", 10);
-const HEALTH_PORT    = PORT !== DASHBOARD_PORT ? PORT : null;
+// Dashboard port comes from watchdog via DASHBOARD_PORT env var.
+// Watchdog runs health check on PORT, dashboard runs on DASHBOARD_PORT.
+const DASHBOARD_PORT = parseInt(process.env.DASHBOARD_PORT || "5001", 10);
+const HEALTH_PORT    = null; // Watchdog handles health checks
 
 // ─── Load Config ───────────────────────────────────────────────────────────────
 function loadConfig() {
@@ -113,7 +114,9 @@ function printBanner() {
   console.log(chalk.hex("#06d6a0")(`  Engine     : DAVID v2.0`));
   console.log(chalk.hex("#90e0ef")(`  Library    : Djamel-fca v3.0`));
   console.log(chalk.hex("#ff6b6b")(`  Framework  : WHITE V3 + Jarfis Merged`));
-  console.log(chalk.hex("#00b4d8")(`  Port       : ${PORT}`));
+  console.log(chalk.hex("#00b4d8")(`  Dashboard  : ${DASHBOARD_PORT}`));
+  const railPort = parseInt(process.env.PORT || "5000", 10);
+  console.log(chalk.hex("#00b4d8")(`  Health     : ${railPort}`));
   console.log(chalk.hex("#00b4d8")("  ═".repeat(30)));
   console.log();
 }
