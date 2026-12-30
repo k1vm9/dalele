@@ -2,7 +2,7 @@
  * ╔══════════════════════════════════════════════════════════════════╗
  * ║         DAVID V1 — Watchdog (مراقب العملية)                    ║
  * ║         Copyright © 2025 DJAMEL — All rights reserved          ║
- * ╚══════════════════════════════════════════════════════════════════╝
+ * ╚═══════════════════════════════════════════════════════════════════╝
  */
 "use strict";
 
@@ -21,29 +21,26 @@ let currentDelay = BASE_DELAY_MS;
 let child        = null;
 let stableTimer  = null;
 
-// Railway health check port (main process must bind to PORT)
-const HEALTH_PORT = parseInt(process.env.PORT || "5000", 10);
-// Child dashboard port (separate from health port)
-const DASHBOARD_PORT = HEALTH_PORT + 1;
+// Railway assigns PORT - child (David.js) will bind dashboard + health on this port
+const RAILWAY_PORT = parseInt(process.env.PORT || "5000", 10);
 
 const ts = () => new Date().toTimeString().slice(0, 8);
 const log = (msg) => console.log(`${ts()} [WATCHDOG] ${msg}`);
 
-// ── Minimal health check server for Railway ─────────────────────────────────────
-const healthApp = http.createServer((req, res) => {
-  const url = new URL(req.url || "/", `http://localhost:${HEALTH_PORT}`);
-  if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/ping")) {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, status: "running", ts: Date.now(), watchdog: true }));
-  } else {
-    res.writeHead(404);
-    res.end();
-  }
-});
-healthApp.listen(HEALTH_PORT, "0.0.0.0", () => {
-  log(`Health check server listening on 0.0.0.0:${HEALTH_PORT}`);
-});
-healthApp.on("error", err => log(`Health server error: ${err.message}`));
+// ── Health check: poll child's /health endpoint ──────────────────────────────────
+function checkChildHealth(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: "localhost", port, path: "/health", timeout: 3000 }, (res) => {
+      let data = "";
+      res.on("data", c => data += c);
+      res.on("end", () => {
+        try { resolve(JSON.parse(data).ok === true); } catch { resolve(false); }
+      });
+    });
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+  });
+}
 
 function start() {
   if (restarts >= MAX_RESTARTS) {
@@ -61,7 +58,7 @@ function start() {
     path.join(__dirname, "David.js"),
   ], {
     stdio: "inherit",
-    env:   { ...process.env, DASHBOARD_PORT: String(DASHBOARD_PORT) },
+    env: { ...process.env, DASHBOARD_PORT: String(RAILWAY_PORT) },
   });
 
   if (stableTimer) clearTimeout(stableTimer);
@@ -71,7 +68,23 @@ function start() {
     log("البوت مستقر — تم إعادة تعيين العداد");
   }, RESET_STABLE_MS);
 
+  // Wait for child to be healthy, then consider it stable
+  let healthChecks = 0;
+  const healthInterval = setInterval(async () => {
+    const healthy = await checkChildHealth(RAILWAY_PORT);
+    if (healthy) {
+      healthChecks++;
+      if (healthChecks >= 2) { // 2 consecutive healthy checks
+        clearInterval(healthInterval);
+        log(`Child healthy on port ${RAILWAY_PORT} ✔`);
+      }
+    } else {
+      healthChecks = 0;
+    }
+  }, 5000);
+
   child.on("exit", (code, signal) => {
+    clearInterval(healthInterval);
     if (stableTimer) clearTimeout(stableTimer);
     if (code === 0) {
       log("خروج نظيف — إعادة تشغيل فورية…");
