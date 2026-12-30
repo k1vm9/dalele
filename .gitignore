@@ -1,0 +1,13 @@
+node_modules/
+account.txt
+config.json
+fca-config.json
+data/
+database/data/
+*.log
+.env
+.local/
+*.sqlite
+zipFile.zip
+attached_assets/
+addlock-user-using.txt
