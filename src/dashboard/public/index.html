@@ -1977,8 +1977,8 @@ input:checked+.slider::before{transform:translateX(21px);}
             <div class="step-title">أضف متغيرات البيئة (Environment Variables)</div>
             <div style="font-size:12px;color:var(--t2);margin-bottom:6px;">في لوحة Railway → Variables:</div>
             <div class="step-code" onclick="copyText(this)">NODE_ENV=production</div><br>
-            <div class="step-code" onclick="copyText(this)">PORT=3000</div><br>
-            <div class="step-code" onclick="copyText(this)">DASHBOARD_PASSWORD=david2025</div>
+            <div class="step-code" onclick="copyText(this)">PORT=8080</div><br>
+            <div>عيّن <code>DASHBOARD_PASSWORD</code> إلى كلمة سر خاصة وقوية، ووجّه النطاق إلى المنفذ <code>8080</code>.</div>
           </div>
         </div>
         <div class="step-item">
@@ -4193,6 +4193,13 @@ if ("serviceWorker" in navigator) {
     document.querySelectorAll(".bg-particle").forEach(p => p.classList.add("visible"));
     updateTabBackground("control");
   }, 300);
+
+  fetch("/health", { cache: "no-store" })
+    .then(r => r.json())
+    .then(({ setup }) => {
+      if (setup) document.getElementById("login-err").textContent = setup;
+    })
+    .catch(() => {});
 
   if (_token) {
     const ok = await checkAuth();

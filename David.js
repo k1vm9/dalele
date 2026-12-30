@@ -28,9 +28,8 @@ const fs       = require("fs-extra");
 const path     = require("path");
 const chalk    = require("chalk");
 const gradient = require("gradient-string");
-const moment   = require("moment-timezone");
+const { dashboardPort } = require("./src/dashboard/listen");
 
-const DjamelFCA                   = require("./Djamel-fca");
 const { initGlobals }             = require("./src/engine/core");
 const { loadCommands }            = require("./src/engine/loader");
 const handlerEvents               = require("./src/engine/handlerEvents");
@@ -40,63 +39,59 @@ const { startPoller, stopPoller } = require("./src/utils/customPoller");
 
 const ROOT         = __dirname;
 const CONFIG_PATH  = path.join(ROOT, "config.json");
+const DEFAULTS_PATH = path.join(ROOT, "config.example.json");
 const ACCOUNT_PATH = path.join(ROOT, "account.txt");
 const CMDS_DIR     = path.join(ROOT, "src/commands");
-// Dashboard port comes from watchdog via DASHBOARD_PORT env var.
-// Watchdog runs health check on PORT, dashboard runs on DASHBOARD_PORT.
-const DASHBOARD_PORT = parseInt(process.env.DASHBOARD_PORT || "5001", 10);
-const HEALTH_PORT    = null; // Watchdog handles health checks
+const DASHBOARD_PORT = dashboardPort();
 
 // ─── Load Config ───────────────────────────────────────────────────────────────
 function loadConfig() {
-  try {
-    if (fs.existsSync(CONFIG_PATH)) {
-      return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
-    }
-    const rawConfig = process.env.DAVID_CONFIG_JSON;
-    if (!rawConfig) {
-      throw new Error("config.json غير موجود؛ عيّن DAVID_CONFIG_JSON كسِرّ في Railway.");
-    }
-    const parsed = JSON.parse(rawConfig);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("DAVID_CONFIG_JSON يجب أن يحتوي كائن إعدادات JSON.");
-    }
+  const exists = fs.existsSync(CONFIG_PATH);
+  let raw = exists ? fs.readFileSync(CONFIG_PATH, "utf8") : process.env.DAVID_CONFIG_JSON;
+  if (!exists && !raw) {
+    // Preserve the bundled bot settings even when dashboard login is locked.
+    if (fs.existsSync(DEFAULTS_PATH)) raw = fs.readFileSync(DEFAULTS_PATH, "utf8");
+    else if (process.env.DASHBOARD_PASSWORD?.trim()) raw = "{}";
+    else return null;
+  }
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Expected a JSON object");
+  }
+  if (!exists) {
     fs.writeFileSync(CONFIG_PATH, JSON.stringify(parsed, null, 2), {
       encoding: "utf8",
       mode: 0o600
     });
-    return parsed;
-  } catch (e) {
-    console.error("❌ تعذر تحميل الإعدادات:", e.message);
-    process.exit(1);
   }
+  return parsed;
 }
 
-let config = loadConfig();
-initGlobals(config);
-const log = global.log;
-
-// ─── Live log interceptor (for dashboard logs page) ───────────────────────────
+let config;
+const log = require("./src/engine/logger");
 interceptLogs();
 
 // ─── Hot-reload config (تحديث الإعدادات بدون إعادة تشغيل) ──────────────────
-let _cfgDebounce = null;
-fs.watch(CONFIG_PATH, () => {
-  if (global._selfWriteConfig) return;
-  clearTimeout(_cfgDebounce);
-  _cfgDebounce = setTimeout(() => {
-    try {
-      const newCfg = loadConfig();
-      config = newCfg;
-      global.GoatBot.config = newCfg;
-      global.config = newCfg;
-      global.commandPrefix = newCfg.prefix || "/";
-      log.ok("HOT", "config.json تم تحديثه تلقائياً بدون إعادة تشغيل ✔");
-      const io = getIO();
-      if (io) io.emit("config-reloaded", { ts: Date.now() });
-    } catch (e) { log.error("HOT", "فشل تحديث config: " + e.message); }
-  }, 800);
-});
+function watchConfig() {
+  let _cfgDebounce = null;
+  fs.watch(CONFIG_PATH, () => {
+    if (global._selfWriteConfig) return;
+    clearTimeout(_cfgDebounce);
+    _cfgDebounce = setTimeout(() => {
+      try {
+        const newCfg = loadConfig();
+        if (!newCfg) return;
+        config = newCfg;
+        global.GoatBot.config = newCfg;
+        global.config = newCfg;
+        global.commandPrefix = newCfg.prefix || "/";
+        log.ok("HOT", "config.json تم تحديثه تلقائياً بدون إعادة تشغيل ✔");
+        const io = getIO();
+        if (io) io.emit("config-reloaded", { ts: Date.now() });
+      } catch (e) { log.error("HOT", "فشل تحديث config: " + e.message); }
+    }, 800);
+  });
+}
 
 // ─── Banner ────────────────────────────────────────────────────────────────────
 function printBanner() {
@@ -115,8 +110,7 @@ function printBanner() {
   console.log(chalk.hex("#90e0ef")(`  Library    : Djamel-fca v3.0`));
   console.log(chalk.hex("#ff6b6b")(`  Framework  : WHITE V3 + Jarfis Merged`));
   console.log(chalk.hex("#00b4d8")(`  Dashboard  : ${DASHBOARD_PORT}`));
-  const railPort = parseInt(process.env.PORT || "5000", 10);
-  console.log(chalk.hex("#00b4d8")(`  Health     : ${railPort}`));
+  console.log(chalk.hex("#00b4d8")(`  Health     : ${DASHBOARD_PORT}`));
   console.log(chalk.hex("#00b4d8")("  ═".repeat(30)));
   console.log();
 }
@@ -270,6 +264,7 @@ async function startBot() {
     _loginLock = false; return;
   }
 
+  const DjamelFCA = require("./Djamel-fca");
   const { parseCookieInput, hasMandatory, checkLiveCookie, cookiesToString, getUA } = DjamelFCA;
   const parsed = parseCookieInput(rawCookie);
   const cookies = parsed.cookies;
@@ -344,7 +339,7 @@ async function startBot() {
       console.log(`  │  ${chalk.yellow("Prefix:")}   ${chalk.white((config.prefix||"/").padEnd(35))}│`);
       console.log(`  │  ${chalk.yellow("Commands:")} ${chalk.white(String(global.GoatBot.commands.size).padEnd(35))}│`);
       console.log(`  │  ${chalk.yellow("Engine:")}   ${chalk.white("DAVID v2 — Protection Engine".padEnd(35))}│`);
-      console.log(`  │  ${chalk.yellow("Port:")}     ${chalk.white(String(PORT).padEnd(35))}│`);
+      console.log(`  │  ${chalk.yellow("Port:")}     ${chalk.white(String(DASHBOARD_PORT).padEnd(35))}│`);
       console.log(`  │  ${chalk.yellow("By:")}       ${chalk.white("DJAMEL".padEnd(35))}│`);
       console.log(chalk.hex("#00b4d8")("  └──────────────────────────────────────────┘"));
       console.log();
@@ -399,8 +394,22 @@ process.on("SIGINT",  () => shutdown("SIGINT"));
     fs.ensureDirSync(path.join(ROOT, "data"));
     fs.ensureDirSync(path.join(ROOT, "database/data"));
 
-    // 1. Dashboard أولاً — يفصل منفذ الواجهة عن منفذ فحص Railway عند اختلافهما
-    await startDashboard(DASHBOARD_PORT, HEALTH_PORT);
+    // Bind the panel even when a new deployment has no private bot config.
+    let setupError;
+    try {
+      config = loadConfig();
+      if (!config) setupError = "عيّن DASHBOARD_PASSWORD أو DAVID_CONFIG_JSON ثم أعد التشغيل.";
+    } catch {
+      setupError = "تحقق من ملف config.json أو متغير DAVID_CONFIG_JSON ثم أعد التشغيل.";
+    }
+    await startDashboard(DASHBOARD_PORT, { setupError });
+    if (setupError) {
+      log.warn("CONFIG", setupError);
+      return;
+    }
+
+    initGlobals(config);
+    watchConfig();
 
     // 2. قاعدة البيانات
     try { await initDB(); log.ok("DB", "قاعدة البيانات جاهزة ✔"); }

@@ -24,7 +24,7 @@
   },
   "dashboard": {
     "port": 5000,
-    "password": "david2025"
+    "password": ""
   },
   "stealth": {
     "enable": true,

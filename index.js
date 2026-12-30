@@ -21,8 +21,8 @@ let currentDelay = BASE_DELAY_MS;
 let child        = null;
 let stableTimer  = null;
 
-// Railway assigns PORT - child (David.js) will bind dashboard + health on this port
-const RAILWAY_PORT = parseInt(process.env.PORT || "5000", 10);
+const { dashboardPort } = require("./src/dashboard/listen");
+const RAILWAY_PORT = dashboardPort();
 
 const ts = () => new Date().toTimeString().slice(0, 8);
 const log = (msg) => console.log(`${ts()} [WATCHDOG] ${msg}`);
@@ -30,11 +30,11 @@ const log = (msg) => console.log(`${ts()} [WATCHDOG] ${msg}`);
 // ── Health check: poll child's /health endpoint ──────────────────────────────────
 function checkChildHealth(port) {
   return new Promise((resolve) => {
-    const req = http.get({ host: "localhost", port, path: "/health", timeout: 3000 }, (res) => {
+    const req = http.get({ host: "127.0.0.1", port, path: "/health", timeout: 3000 }, (res) => {
       let data = "";
       res.on("data", c => data += c);
       res.on("end", () => {
-        try { resolve(JSON.parse(data).ok === true); } catch { resolve(false); }
+        try { resolve(res.statusCode === 200 && JSON.parse(data).ok === true); } catch { resolve(false); }
       });
     });
     req.on("error", () => resolve(false));
@@ -58,7 +58,6 @@ function start() {
     path.join(__dirname, "David.js"),
   ], {
     stdio: "inherit",
-    env: { ...process.env, DASHBOARD_PORT: String(RAILWAY_PORT) },
   });
 
   if (stableTimer) clearTimeout(stableTimer);

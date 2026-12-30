@@ -1,4 +1,4 @@
-const CACHE_NAME = "david-v1-v2";
+const CACHE_NAME = "david-v1-v3";
 const STATIC = ["/", "/angel.png", "/angel2.png", "/manifest.json"];
 
 self.addEventListener("install", e => {

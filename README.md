@@ -2,9 +2,16 @@
 
 DAVID V1 is a Railway-ready Messenger group bot with commands, group AI memory, chat mode, media tools, economy, moderation and dashboard support.
 
+## Railway dashboard
+
+1. In Railway Variables set `DASHBOARD_PASSWORD` to a unique private password. The public sample password is disabled.
+2. Set `PORT=8080` and target port `8080` on the public domain. Deploy with `node index.js`.
+3. Open `/` for the login page. Check `/health` for panel availability and setup instructions. An offline Messenger account does not prevent dashboard access.
+
+The dashboard, Socket.IO, `/ping` and `/health` share the same server. Railway deployments also accept earlier domain targets on 5000, 5001 and 8080 when available. Both start commands use `PORT`, falling back to `DASHBOARD_PORT` and then 5000 when neither is set. Docker defaults to 8080.
+
 ## Environment variables
-- `PORT`: Railway health-check port (`5000` by default). When it differs from the dashboard port, this app serves only `/health` and `/ping` on it.
-- `DASHBOARD_PORT`: dashboard HTTP and Socket.IO listener (`8080` on Railway). Set the generated domain target to this port.
+- `DASHBOARD_PASSWORD` overrides the private `dashboard.password` setting. If neither is set, the panel stays locked.
 - `OWNER_ID`: protected bot owner ID.
 - `DAVID_CONFIG_JSON`: full `config.json` contents, stored as a Railway secret when deploying from the GitHub repository.
 - `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`: AI providers.
@@ -14,7 +21,7 @@ DAVID V1 is a Railway-ready Messenger group bot with commands, group AI memory, 
 - `HF_TOKEN`: optional Hugging Face image generation.
 
 ## Private runtime files
-`config.json`, `fca-config.json`, and `account.txt` may contain account, API, or dashboard credentials and are intentionally excluded from source control and the Docker build context. Railway writes the private `DAVID_CONFIG_JSON` secret to `config.json` at startup when no local file is present; keep any required runtime files in private storage.
+An existing private `config.json` takes priority. On first start the app creates it from `DAVID_CONFIG_JSON`, or copies the bot settings from `config.example.json`. Without a private dashboard password the login page shows setup instructions. Correct malformed JSON and restart. Keep all credentials and account data out of Git.
 
 ## Lock behavior
 `/lock on` silently ignores non-admin command attempts and prevents chat-mode hooks from answering those attempts. `/lock off` restores public role-0 commands.

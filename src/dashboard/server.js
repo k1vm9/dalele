@@ -15,6 +15,7 @@ const chalk      = require("chalk");
 const crypto     = require("crypto");
 const os         = require("os");
 const vm         = require("vm");
+const { dashboardPort, listenDashboard } = require("./listen");
 
 const ROOT         = path.join(__dirname, "../../");
 const ACCOUNT_PATH = path.join(ROOT, "account.txt");
@@ -23,7 +24,6 @@ const CMDS_DIR     = path.join(ROOT, "src/commands");
 
 let _io      = null;
 let _server  = null;
-let _healthServer = null;
 let _logBuf  = [];          // circular log buffer (last 500 lines)
 const MAX_LOG_BUF = 500;
 
@@ -74,10 +74,9 @@ function validToken(tok) {
   return true;
 }
 function getDashPwd() {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
-    return cfg.dashboard?.password || "david2025";
-  } catch (_) { return "david2025"; }
+  const password = process.env.DASHBOARD_PASSWORD?.trim() || global.GoatBot?.config?.dashboard?.password;
+  if (typeof password !== "string" || !password.trim() || password.trim() === "david2025") return null;
+  return password;
 }
 
 // Safe editor writes: keep a rollback copy and replace atomically.
@@ -183,17 +182,25 @@ function auth(req, res, next) {
 }
 
 // ── Dashboard server ──────────────────────────────────────────────────────────
-function startDashboard(port = 5000, healthPort = null) {
+async function startDashboard(port = dashboardPort(), { setupError } = {}) {
+  const publicDir = path.join(__dirname, "public");
+  const indexFile = path.join(publicDir, "index.html");
+  // Never report a healthy deployment if the panel was omitted from the image.
+  fs.accessSync(indexFile, fs.constants.R_OK);
   const app   = express();
   _server     = http.createServer(app);
   _io         = socketio(_server, { cors: { origin: "*" } });
 
   app.use(bodyParser.json({ limit: "5mb" }));
   app.use(bodyParser.urlencoded({ extended: true, limit: "5mb" }));
-  app.use(express.static(path.join(__dirname, "public")));
+  app.use(express.static(publicDir));
 
   // ── Health check (Railway / Render / Heroku) ─────────────────────────────────
-  app.get("/health", (_, res) => res.json({ ok: true, status: "running", ts: Date.now() }));
+  const setupMessage = password => setupError || (password ? undefined :
+    "عيّن كلمة سر خاصة في DASHBOARD_PASSWORD أو dashboard.password ثم أعد التشغيل.");
+  app.get("/health", (_, res) => res.set("Cache-Control", "no-store").json({
+    ok: true, status: "running", ts: Date.now(), setup: setupMessage(getDashPwd())
+  }));
   app.get("/ping",   (_, res) => res.send("pong"));
 
   // ── CORS & headers ──────────────────────────────────────────────────────────
@@ -204,8 +211,10 @@ function startDashboard(port = 5000, healthPort = null) {
 
   // ── Auth ────────────────────────────────────────────────────────────────────
   app.post("/api/login", (req, res) => {
-    const { password } = req.body;
-    if (password === getDashPwd()) {
+    const password = getDashPwd();
+    const setup = setupMessage(password);
+    if (setup) return res.status(503).json({ ok: false, error: setup });
+    if (req.body?.password === password) {
       const tok = genToken();
       res.json({ ok: true, token: tok });
     } else {
@@ -1456,49 +1465,13 @@ ${code}`;
   });
 
   // ── Catch-all SPA ─────────────────────────────────────────────────────────────
-  app.get("*", (_, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+  app.get("*", (_, res) => res.sendFile(indexFile));
 
-  setInterval(() => { if (_io) _io.emit("stats-update", getStats()); }, 5000);
-
-  return new Promise((resolve, reject) => {
-    _server.once("error", reject);
-    _server.listen(port, "0.0.0.0", () => {
-      console.log();
-      console.log(chalk.cyan("  ╔══════════════════════════════════════════╗"));
-      console.log(chalk.cyan(`  ║  🌐 Dashboard: http://0.0.0.0:${port}       ║`));
-      console.log(chalk.cyan("  ╚══════════════════════════════════════════╝"));
-      console.log();
-
-      const finish = () => resolve({ app, server: _server, io: _io, healthServer: _healthServer });
-      if (!Number.isInteger(healthPort) || healthPort <= 0 || healthPort === Number(port)) {
-        finish();
-        return;
-      }
-
-      _healthServer = http.createServer((req, res) => {
-        const requestPath = new URL(req.url || "/", "http://localhost").pathname;
-        const isGet = req.method === "GET" || req.method === "HEAD";
-        if (!isGet || (requestPath !== "/health" && requestPath !== "/ping")) {
-          res.writeHead(404);
-          res.end();
-          return;
-        }
-        if (requestPath === "/ping") {
-          res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-          res.end(req.method === "HEAD" ? undefined : "pong");
-          return;
-        }
-        const body = JSON.stringify({ ok: true, status: "running", ts: Date.now() });
-        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-        res.end(req.method === "HEAD" ? undefined : body);
-      });
-      _healthServer.once("error", reject);
-      _healthServer.listen(healthPort, "0.0.0.0", () => {
-        console.log(chalk.cyan(`  ║  Health check: http://0.0.0.0:${healthPort}/health`));
-        finish();
-      });
-    });
-  });
+  const ports = await listenDashboard(_server, port);
+  const statsTimer = setInterval(() => _io.emit("stats-update", getStats()), 5000);
+  _server.once("close", () => clearInterval(statsTimer));
+  console.log(chalk.cyan(`  🌐 Dashboard + /health on 0.0.0.0 ports ${ports.join(", ")}`));
+  return { app, server: _server, io: _io };
 }
 
 module.exports = { startDashboard, getIO, interceptLogs };
