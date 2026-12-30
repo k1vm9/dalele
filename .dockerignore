@@ -2,8 +2,6 @@ node_modules
 .git
 .editor-backups
 .env
-account.txt
-config.json
 fca-config.json
 database/data/
 data/

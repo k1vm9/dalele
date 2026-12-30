@@ -1,6 +1,4 @@
 node_modules/
-account.txt
-config.json
 fca-config.json
 data/
 database/data/
@@ -10,4 +8,4 @@ database/data/
 *.sqlite
 zipFile.zip
 attached_assets/
-addlock-user-using.txt
+
